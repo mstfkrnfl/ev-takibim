@@ -1,0 +1,42 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Each record lives at evTakibim/{Firebase Auth UID}/kayitlar/{record ID}.
+    // The path determines owner; there are no roles or public records.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+    function dateString(d) {
+      return d is string && d.size() == 10 &&
+        d.matches('^(19[0-9][0-9]|20[0-9][0-9]|21[0-9][0-9]|2200)-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+    function validRecord(r, id) {
+      return r.keys().hasAll(['id','type','name','amountCents','due','repeat','note','done','completed','series']) &&
+        r.keys().hasOnly(['id','type','name','amountCents','due','repeat','note','done','completed','series']) &&
+        r.id is string && r.id == id && r.id.size() >= 8 && r.id.size() <= 90 &&
+        r.id.matches('^[A-Za-z0-9_-]+$') &&
+        r.type in ['bill','subscription','task'] &&
+        r.name is string && r.name.size() >= 1 && r.name.size() <= 100 &&
+        r.amountCents is int && r.amountCents >= 0 && r.amountCents <= 10000000000 &&
+        (r.type != 'task' || r.amountCents == 0) &&
+        dateString(r.due) && r.repeat in ['none','monthly','yearly'] &&
+        r.note is string && r.note.size() <= 500 &&
+        r.done is bool && (r.done ? dateString(r.completed) : r.completed == '') &&
+        r.series is string && r.series.size() >= 8 && r.series.size() <= 60 &&
+        r.series.matches('^[A-Za-z0-9_-]+$');
+    }
+    match /evTakibim/{uid}/kayitlar/{id} {
+      allow read, delete: if isOwner(uid);
+      allow create: if isOwner(uid) && validRecord(request.resource.data, id);
+      allow update: if isOwner(uid) && validRecord(request.resource.data, id) &&
+        request.resource.data.series == resource.data.series;
+    }
+    // All other paths denied. This is for a NEW, separate project only.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
