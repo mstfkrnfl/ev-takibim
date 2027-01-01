@@ -26,6 +26,32 @@ async function save(x){if(!valid(x))throw Error('Geçersiz kayıt bilgileri.');c
 async function remove(id){checkReady();if(user)await cloud.fs.deleteDoc(ref(id));else storeLocal(rows.filter(t=>t.id!==id))}
 function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e}
 function mini(txt,fn,cls=''){const b=el('button','mini '+cls,txt);b.type='button';b.addEventListener('click',async()=>{b.disabled=true;try{await fn()}catch(e){showError(e)}finally{b.disabled=false}});return b}
+const tableStyle=el('style');tableStyle.textContent=`
+.record-group{border:1px solid var(--line);border-radius:14px;background:#fff;overflow:hidden;margin-bottom:8px;min-width:0}
+.group-head{padding:14px 16px;background:#e8f0e6;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}.group-head h3{font-size:17px;color:var(--green);margin:0}.group-summary{font-size:12px;color:#415e50;display:flex;flex-wrap:wrap;gap:8px 14px}.group-summary strong{color:var(--green)}
+.table-scroll{overflow-x:auto}.record-table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}.record-table th,.record-table td{padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:middle}.record-table thead th{font-size:11px;color:var(--muted);font-weight:700;background:#f7faf5;white-space:nowrap}.record-table td{overflow-wrap:anywhere}.record-table td.money-cell{text-align:right;white-space:nowrap}.record-table .badge{margin:0;white-space:nowrap}.record-table .row-buttons{margin:0}.record-table .record-name{font-weight:700;font-size:14px}.record-table .table-empty{text-align:center;padding:23px;color:var(--muted)}.group-total{padding:11px 15px;font-size:13px;text-align:right;color:var(--green);font-weight:700;background:#f7faf5}
+@media(max-width:660px){.table-scroll{overflow:visible}.record-table,.record-table tbody{display:block}.record-table thead{position:absolute;width:1px;height:1px;clip:rect(0,0,0,0);overflow:hidden}.record-table tbody tr{display:grid;grid-template-columns:1fr 1fr;padding:10px 12px;gap:6px 10px;border-bottom:1px solid var(--line)}.record-table td{display:block;padding:0;border:0}.record-table td::before{content:attr(data-label);font-size:11px;color:var(--muted);display:block;margin-bottom:3px}.record-table td.name-cell,.record-table td.action-cell,.record-table td.table-empty{grid-column:1/-1}.record-table td.name-cell::before,.record-table td.action-cell::before,.record-table td.table-empty::before{display:none}.record-table td.money-cell{text-align:left}.record-table .row-buttons{justify-content:flex-start}.group-head{padding:12px}.group-summary{gap:5px 12px}.group-total{text-align:left}}
+`;document.head.append(tableStyle);
+function showTable(list,type,items,today,month){
+ const section=el('section','record-group'),title={bill:'Faturalar',subscription:'Abonelikler',task:'Ev işleri / bakım'}[type];
+ const head=el('div','group-head');const heading=el('h3','',icons[type]+' '+title+' ('+items.length+')');head.append(heading);
+ const sum=arr=>money.format(arr.reduce((s,x)=>s+x.amountCents,0)/100);
+ if(type!=='task'){
+  const summary=el('div','group-summary');const all=rows.filter(x=>x.type===type);for(const [label,value] of [['Bu ay ödenecek',sum(all.filter(x=>!x.done&&x.due.startsWith(month)))],['Bu ay ödenen',sum(all.filter(x=>x.done&&x.completed.startsWith(month)))]]){const part=el('span','',label+': ');part.append(el('strong','',value));summary.append(part)}head.append(summary);
+ }
+ section.append(head);const scroll=el('div','table-scroll'),table=el('table','record-table');table.setAttribute('aria-label',title);
+ const headers=type==='task'?['Kayıt','Son tarih','Durum','İşlemler']:['Kayıt','Son tarih','Durum','Tutar','İşlemler'];const thead=el('thead'),headerRow=el('tr');for(const label of headers){const th=el('th','',label);th.scope='col';headerRow.append(th)}thead.append(headerRow);table.append(thead);
+ const tbody=el('tbody');if(!items.length){const tr=el('tr'),td=el('td','table-empty','Bu görünümde kayıt yok.');td.colSpan=headers.length;tr.append(td);tbody.append(tr)}
+ for(const x of items){const tr=el('tr');const cell=(label,cls='')=>{const td=el('td',cls);td.dataset.label=label;tr.append(td);return td};
+  const body=cell('Kayıt','name-cell');body.append(el('div','record-name',x.name));if(x.repeat!=='none')body.append(el('div','sub',repeats[x.repeat]));if(x.note)body.append(el('div','sub',x.note));
+  cell('Son tarih').append(el('span','',fmtDate(x.due)));const status=cell('Durum');const d=days(x.due),b=x.done?['ok',type==='task'?'Tamamlandı':'Ödendi']:d<0?['late','Gecikti']:d===0?['soon','Bugün']:d<=7?['soon',d+' gün kaldı']:['','Bekliyor'];status.append(el('span','badge '+b[0],b[1]));if(x.done)status.append(el('div','sub',fmtDate(x.completed)));
+  if(type!=='task')cell('Tutar','money-cell').append(el('strong','',money.format(x.amountCents/100)));const buttons=el('div','row-buttons');
+  buttons.append(mini(x.done?'Geri al':type==='task'?'Tamamla':'Ödendi',()=>save({...x,done:!x.done,completed:!x.done?today:''})));
+  if(x.done&&x.repeat!=='none'){const due=advance(x.due,x.repeat),id=x.series+'_'+due;if(!rows.some(t=>t.id===id))buttons.append(mini('Sonraki dönem',()=>{if(!validDate(due))throw Error('Sonraki dönem tarih aralığı dışında.');return save({...x,id,due,done:false,completed:''})}));}
+  buttons.append(mini('Düzenle',()=>openEditor(x)),mini('Sil',()=>{if(confirm(x.name+' kaydı silinsin mi?'))return remove(x.id)},'warn'));cell('İşlemler','action-cell').append(buttons);tbody.append(tr);
+ }
+ table.append(tbody);scroll.append(table);section.append(scroll);if(type!=='task')section.append(el('div','group-total','Görünen toplam: '+sum(items)));list.append(section);
+}
 function render(){
  const today=localDate(), month=today.slice(0,7);
  $('pending').textContent=money.format(rows.filter(x=>x.type!=='task'&&!x.done&&x.due.startsWith(month)).reduce((s,x)=>s+x.amountCents,0)/100);
@@ -35,16 +61,7 @@ function render(){
  const q=$('search').value.trim().toLocaleLowerCase('tr'),f=$('filter').value;
  let filtered=rows.filter(x=>(kind==='all'||x.type===kind)&&(!q||[x.name,x.note,names[x.type]].some(s=>s.toLocaleLowerCase('tr').includes(q)))&&(f==='all'||(f==='open'&&!x.done)||(f==='done'&&x.done)||(f==='late'&&!x.done&&x.due<today))).sort((a,b)=>Number(a.done)-Number(b.done)||a.due.localeCompare(b.due)||a.name.localeCompare(b.name,'tr'));
  $('count').textContent='('+filtered.length+')';const list=$('list');list.replaceChildren();
- if(!filtered.length){const empty=el('div','empty');empty.append(el('strong','',rows.length?'Bu filtrede kayıt yok.':'Henüz kayıt yok.'),el('span','',rows.length?'Filtreleri değiştirerek diğer kayıtları görebilirsin.':'Yeni kayıt ekleyerek ev takibini başlat.'));list.append(empty);return}
- for(const x of filtered){
-  const row=el('article','row'+(x.done?' done':''));const tile=el('div','tile',icons[x.type]);tile.setAttribute('aria-hidden','true');
-  const body=el('div');body.append(el('p','item-title',x.name));let sub=el('div','sub',names[x.type]+' · '+fmtDate(x.due)+(x.repeat==='none'?'':' · '+repeats[x.repeat]));let d=days(x.due),b=x.done?['ok','Tamamlandı']:d<0?['late','Gecikti']:d===0?['soon','Bugün']:d<=7?['soon',d+' gün kaldı']:['','Bekliyor'];sub.append(el('span','badge '+b[0],b[1]));body.append(sub);
-  if(x.note)body.append(el('div','sub',x.note));if(x.done)body.append(el('div','sub','Tamamlanma: '+fmtDate(x.completed)));
-  const right=el('div','right');right.append(el('span','amount',x.type==='task'?'':money.format(x.amountCents/100)));const buttons=el('div','row-buttons');
-  buttons.append(mini(x.done?'Geri al':x.type==='task'?'Tamamla':'Ödendi',()=>save({...x,done:!x.done,completed:!x.done?today:''})));
-  if(x.done&&x.repeat!=='none'){const due=advance(x.due,x.repeat),id=x.series+'_'+due; if(!rows.some(t=>t.id===id))buttons.append(mini('Sonraki dönem',()=>{if(!validDate(due))throw Error('Sonraki dönem tarih aralığı dışında.');return save({...x,id,due,done:false,completed:''})}));}
-  buttons.append(mini('Düzenle',()=>openEditor(x)),mini('Sil',()=>{if(confirm(x.name+' kaydı silinsin mi?'))return remove(x.id)},'warn'));right.append(buttons);row.append(tile,body,right);list.append(row)
- }
+ for(const type of ['bill','subscription','task'])if(kind==='all'||kind===type)showTable(list,type,filtered.filter(x=>x.type===type),today,month);
 }
 function openEditor(x=null){editing=x;$('editorTitle').textContent=x?'Kaydı düzenle':'Yeni kayıt';$('type').value=x?.type||'bill';$('name').value=x?.name||'';$('itemAmount').value=x?String(x.amountCents/100):'';$('due').value=x?.due||localDate();$('repeat').value=x?.repeat||'none';$('note').value=x?.note||'';adjust();$('editor').showModal()}
 function adjust(){const t=$('type').value;$('amountWrap').hidden=t==='task';$('itemAmount').required=false}
